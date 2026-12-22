@@ -89,6 +89,16 @@ func handleRunCollection(wsDir string) ToolHandler {
 				break
 			}
 			payload := resolvePayloadMCP(req.Payload, envMap)
+			// MCP is an agent surface: validate the resolved URL so a request
+			// created via create_request cannot be used to reach internal
+			// addresses through run_collection. Loopback stays allowed —
+			// running a user-authored collection against a local dev API is
+			// a primary flow; private/link-local targets are blocked.
+			if err := validateIssuerURL(payload.URL); err != nil {
+				failed++
+				fmt.Fprintf(&sb, "✕ %s [%s %s] ERROR: %v\n", req.Name, payload.Method, payload.URL, err)
+				continue
+			}
 			payload.Origin = trust.OriginFrom(req.Payload, "environment")
 			res, _ := trust.Execute(ctx, payload, nil, trust.Options{
 				Store:  trust.NewStore(wsDir),

@@ -3,9 +3,9 @@ package curl
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"flux/internal/models"
@@ -25,6 +25,7 @@ type ParseResult struct {
 	URL          string          `json:"url"`
 	Headers      []models.Header `json:"headers"`
 	Body         string          `json:"body"`
+	BodyForm     []models.Header `json:"bodyForm,omitempty"`
 	BodyType     string          `json:"bodyType"`
 	Cookies      []models.Header `json:"cookies"`
 	Insecure     bool            `json:"insecure"`
@@ -90,7 +91,10 @@ func (p *Parser) Parse(curlCmd string) (*ParseResult, error) {
 		case tok == "-d" || tok == "--data" || tok == "-data":
 			if i+1 < len(tokens) {
 				i++
-				dataFromFlag = tokens[i]
+				if dataFromFlag != "" {
+					dataFromFlag += "&"
+				}
+				dataFromFlag += tokens[i]
 				hasData = true
 			}
 		case tok == "--data-binary" || tok == "-data-binary":
@@ -170,53 +174,121 @@ func (p *Parser) Parse(curlCmd string) (*ParseResult, error) {
 	return result, nil
 }
 
+// normalize removes backslash-newline continuations and collapses
+// whitespace runs — but only OUTSIDE quotes. Inside quotes whitespace is
+// payload (JSON bodies, header values) and must survive verbatim.
 func (p *Parser) normalize(cmd string) string {
-	// Replace backslash-newline with space
-	re := regexp.MustCompile(`\\\s*\n\s*`)
-	cmd = re.ReplaceAllString(cmd, " ")
-	// Collapse multiple spaces
-	re = regexp.MustCompile(`\s+`)
-	cmd = re.ReplaceAllString(cmd, " ")
-	return strings.TrimSpace(cmd)
-}
-
-func (p *Parser) tokenize(cmd string) []string {
-	var tokens []string
-	var current strings.Builder
-	inSingle := false
-	inDouble := false
-	escape := false
-
-	for _, ch := range cmd {
-		if escape {
-			current.WriteRune(ch)
-			escape = false
-			continue
+	runes := []rune(cmd)
+	var out strings.Builder
+	inSingle, inDouble := false, false
+	pendingSpace := false
+	flushSpace := func() {
+		if pendingSpace && out.Len() > 0 {
+			out.WriteByte(' ')
 		}
-		if ch == '\\' {
-			escape = true
-			continue
-		}
-		if ch == '\'' && !inDouble {
-			inSingle = !inSingle
-			continue
-		}
-		if ch == '"' && !inSingle {
-			inDouble = !inDouble
-			continue
-		}
-		if (ch == ' ' || ch == '\t') && !inSingle && !inDouble {
-			if current.Len() > 0 {
-				tokens = append(tokens, current.String())
-				current.Reset()
+		pendingSpace = false
+	}
+	for i := 0; i < len(runes); i++ {
+		ch := runes[i]
+		if inSingle {
+			out.WriteRune(ch)
+			if ch == '\'' {
+				inSingle = false
 			}
 			continue
 		}
-		current.WriteRune(ch)
+		if inDouble {
+			out.WriteRune(ch)
+			if ch == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch {
+		case ch == '\\' && i+1 < len(runes) && runes[i+1] == '\n':
+			// Line continuation: drop both, keep separation via pendingSpace.
+			i++
+			pendingSpace = true
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			pendingSpace = true
+		case ch == '\'':
+			flushSpace()
+			inSingle = true
+			out.WriteRune(ch)
+		case ch == '"':
+			flushSpace()
+			inDouble = true
+			out.WriteRune(ch)
+		default:
+			flushSpace()
+			out.WriteRune(ch)
+		}
 	}
-	if current.Len() > 0 {
-		tokens = append(tokens, current.String())
+	return out.String()
+}
+
+// tokenize splits a command line with POSIX quoting: single quotes are
+// fully literal, double quotes let backslash escape only $, `, ", \ and
+// newline, and unquoted backslash escapes the next character.
+func (p *Parser) tokenize(cmd string) []string {
+	runes := []rune(cmd)
+	var tokens []string
+	var current strings.Builder
+	hasCurrent := false
+	flush := func() {
+		if hasCurrent {
+			tokens = append(tokens, current.String())
+			current.Reset()
+			hasCurrent = false
+		}
 	}
+	for i := 0; i < len(runes); {
+		ch := runes[i]
+		switch {
+		case ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r':
+			flush()
+			i++
+		case ch == '\'':
+			hasCurrent = true
+			i++
+			for i < len(runes) && runes[i] != '\'' {
+				current.WriteRune(runes[i])
+				i++
+			}
+			i++ // closing quote (or EOF)
+		case ch == '"':
+			hasCurrent = true
+			i++
+			for i < len(runes) && runes[i] != '"' {
+				if runes[i] == '\\' && i+1 < len(runes) {
+					next := runes[i+1]
+					if next == '$' || next == '`' || next == '"' || next == '\\' || next == '\n' {
+						if next != '\n' {
+							current.WriteRune(next)
+						}
+						i += 2
+						continue
+					}
+				}
+				current.WriteRune(runes[i])
+				i++
+			}
+			i++
+		case ch == '\\':
+			hasCurrent = true
+			if i+1 < len(runes) {
+				current.WriteRune(runes[i+1])
+				i += 2
+			} else {
+				i++
+			}
+		default:
+			hasCurrent = true
+			current.WriteRune(ch)
+			i++
+		}
+	}
+	flush()
 	return tokens
 }
 
@@ -260,7 +332,88 @@ func (p *Parser) parseCookie(raw string, result *ParseResult) {
 	}
 }
 
+func (p *Parser) resolveFileRef(path string) (string, bool) {
+	if !p.ResolveFileRefs {
+		return "", false
+	}
+	if !filepath.IsAbs(path) && p.BaseDir != "" {
+		path = filepath.Join(p.BaseDir, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+// parseFormFields parses -F/--form entries: name=value, name=@file,
+// name=value;type=mime (params stripped).
+func (p *Parser) parseFormFields(result *ParseResult, entries []string) []models.Header {
+	fields := make([]models.Header, 0, len(entries))
+	for _, e := range entries {
+		key, value, _ := strings.Cut(e, "=")
+		if i := strings.Index(value, ";"); i >= 0 {
+			value = value[:i]
+		}
+		f := models.Header{Key: key, Enabled: true}
+		if strings.HasPrefix(value, "@") {
+			f.Value = value[1:]
+			f.ValueType = "file"
+			if _, ok := p.resolveFileRef(f.Value); ok {
+				result.ResolvedRefs = append(result.ResolvedRefs, f.Value)
+			}
+		} else {
+			f.Value = value
+		}
+		fields = append(fields, f)
+	}
+	return fields
+}
+
+// encodeURLEncData handles --data-urlencode entries: name=value, name@file
+// and @file (whole content). Returns the encoded body and decoded fields.
+func (p *Parser) encodeURLEncData(entries []string) (string, []models.Header) {
+	var parts []string
+	var fields []models.Header
+	for _, e := range entries {
+		if strings.HasPrefix(e, "@") {
+			content := e[1:]
+			if c, ok := p.resolveFileRef(content); ok {
+				parts = append(parts, url.QueryEscape(c))
+			} else {
+				parts = append(parts, url.QueryEscape(content))
+			}
+			continue
+		}
+		if name, value, found := strings.Cut(e, "="); found {
+			parts = append(parts, name+"="+url.QueryEscape(value))
+			fields = append(fields, models.Header{Key: name, Value: value, Enabled: true})
+			continue
+		}
+		if name, file, found := strings.Cut(e, "@"); found {
+			content := file
+			if c, ok := p.resolveFileRef(file); ok {
+				content = c
+			}
+			parts = append(parts, name+"="+url.QueryEscape(content))
+			fields = append(fields, models.Header{Key: name, Value: content, Enabled: true})
+			continue
+		}
+		parts = append(parts, url.QueryEscape(e))
+	}
+	return strings.Join(parts, "&"), fields
+}
+
 func (p *Parser) processData(result *ParseResult, data, dataBinary, dataRaw string, dataURLEnc, formData []string) {
+	// -F/--form: structured fields, no raw body.
+	if len(formData) > 0 {
+		result.BodyType = "form"
+		result.Body = ""
+		result.BodyForm = p.parseFormFields(result, formData)
+		p.addContentType(result, "multipart/form-data")
+		return
+	}
+
 	// Prefer data-binary over data-raw over data
 	payload := data
 	source := "data"
@@ -271,45 +424,54 @@ func (p *Parser) processData(result *ParseResult, data, dataBinary, dataRaw stri
 		payload = dataRaw
 		source = "data-raw"
 	}
+
+	// --data-urlencode entries append (url-encoded) to any -d payload.
+	if len(dataURLEnc) > 0 {
+		enc, fields := p.encodeURLEncData(dataURLEnc)
+		result.BodyForm = fields
+		if payload != "" {
+			enc = payload + "&" + enc
+		}
+		payload = enc
+		source = "data-urlencode"
+	}
+
 	// Handle @file references
 	if strings.HasPrefix(payload, "@") {
-		filePath := payload[1:]
-		if p.ResolveFileRefs && p.BaseDir != "" {
-			if !filepath.IsAbs(filePath) {
-				filePath = filepath.Join(p.BaseDir, filePath)
-			}
-			if data, err := os.ReadFile(filePath); err == nil {
-				payload = string(data)
-				result.ResolvedRefs = append(result.ResolvedRefs, filePath)
-			}
+		if content, ok := p.resolveFileRef(payload[1:]); ok {
+			result.ResolvedRefs = append(result.ResolvedRefs, payload[1:])
+			payload = content
 		}
 	}
 	// Guess body type
 	result.Body = payload
-	if source == "data-binary" || strings.HasPrefix(payload, "{") || strings.HasPrefix(payload, "[") {
+	switch {
+	case source == "data-urlencode":
+		result.BodyType = "urlencoded"
+	case source == "data-binary" || strings.HasPrefix(payload, "{") || strings.HasPrefix(payload, "["):
 		result.BodyType = "json"
-	} else if strings.HasPrefix(payload, "<?xml") || strings.HasPrefix(payload, "<") {
+	case strings.HasPrefix(payload, "<?xml") || strings.HasPrefix(payload, "<"):
 		result.BodyType = "xml"
-	} else {
+	default:
 		result.BodyType = "raw"
 	}
-	// Add Content-Type if not already set
-	hasCT := false
+
+	ct := "application/x-www-form-urlencoded"
+	if result.BodyType == "json" {
+		ct = "application/json"
+	} else if result.BodyType == "xml" {
+		ct = "application/xml"
+	}
+	p.addContentType(result, ct)
+}
+
+func (p *Parser) addContentType(result *ParseResult, ct string) {
 	for _, h := range result.Headers {
 		if strings.EqualFold(h.Key, "Content-Type") {
-			hasCT = true
-			break
+			return
 		}
 	}
-	if !hasCT {
-		ct := "application/x-www-form-urlencoded"
-		if result.BodyType == "json" {
-			ct = "application/json"
-		} else if result.BodyType == "xml" {
-			ct = "application/xml"
-		}
-		result.Headers = append(result.Headers, models.Header{Key: "Content-Type", Value: ct, Enabled: true})
-	}
+	result.Headers = append(result.Headers, models.Header{Key: "Content-Type", Value: ct, Enabled: true})
 }
 
 func (p *Parser) determineMethod(result *ParseResult, hasData bool) {
@@ -335,6 +497,7 @@ func ToRequestPayload(pr *ParseResult) models.RequestPayload {
 		URL:      pr.URL,
 		Headers:  pr.Headers,
 		Body:     pr.Body,
+		BodyForm: pr.BodyForm,
 		BodyType: pr.BodyType,
 		AuthType: "none",
 	}

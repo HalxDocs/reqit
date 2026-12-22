@@ -18,10 +18,11 @@ import (
 
 const scriptTimeout = 10 * time.Second
 
-// vmPool reduces the cost of creating goja runtimes for pre/post scripts.
-var vmPool = sync.Pool{
-	New: func() any { return goja.New() },
-}
+// Runtimes are deliberately NOT pooled: a reused goja.Runtime retains
+// script globals (and a stale interrupt flag after a timeout), leaking
+// state — including Object.prototype pollution — from one script into the
+// next, possibly unrelated, script. goja.New() per run is the cost of
+// isolation, as the runner/assertions engines already pay.
 
 // runScriptWithTimeout executes a goja script with a timeout to prevent infinite loops.
 func runScriptWithTimeout(vm *goja.Runtime, script string) (goja.Value, error) {
@@ -363,7 +364,7 @@ func RunPreScript(script string, payload *models.RequestPayload) (vars map[strin
 		return nil, nil, 0, 0, nil
 	}
 
-	vm := vmPool.Get().(*goja.Runtime)
+	vm := goja.New()
 	varsStore := &VarStore{store: make(map[string]string)}
 
 	reqObj := vm.NewObject()
@@ -431,7 +432,6 @@ func RunPreScript(script string, payload *models.RequestPayload) (vars map[strin
 		}
 	}
 
-	vmPool.Put(vm)
 	return varsStore.store, varsStore.logs, varsStore.pass, varsStore.fail, nil
 }
 
@@ -441,7 +441,7 @@ func RunPostScript(script string, payload *models.RequestPayload, result *models
 		return nil, nil, 0, 0, nil
 	}
 
-	vm := vmPool.Get().(*goja.Runtime)
+	vm := goja.New()
 	varsStore := &VarStore{store: make(map[string]string)}
 
 	respObj := vm.NewObject()
@@ -501,11 +501,9 @@ func RunPostScript(script string, payload *models.RequestPayload, result *models
 	exposeReqNamespace(vm, varsStore, reqObj, respObj)
 
 	if _, runErr := runScriptWithTimeout(vm, script); runErr != nil {
-		vmPool.Put(vm)
 		return nil, nil, 0, 0, fmt.Errorf("post-script error: %w", runErr)
 	}
 
-	vmPool.Put(vm)
 	return varsStore.store, varsStore.logs, varsStore.pass, varsStore.fail, nil
 }
 

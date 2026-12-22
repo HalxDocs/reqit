@@ -110,21 +110,7 @@ func RunCollectionDataDriven(ctx context.Context, reqs []models.RunnerRequest, a
 			}
 
 			if len(r.ExtractRules) > 0 && !res.Skipped {
-				resp := models.ResponseResult{
-					StatusCode: res.StatusCode,
-					Status:     res.StatusText,
-					Body:       "",
-					TimingMs:   res.TimingMs,
-					SizeBytes:  res.SizeBytes,
-				}
-				for _, rule := range r.ExtractRules {
-					if rule.Source == "" || rule.Target == "" {
-						continue
-					}
-					if val := extractValueStatic(resp, rule); val != "" {
-						env[rule.Target] = val
-					}
-				}
+				applyExtractRules(env, r.ExtractRules, res)
 			}
 		}
 	}
@@ -159,21 +145,7 @@ func runSequential(ctx context.Context, reqs []models.RunnerRequest, assertionsM
 		}
 
 		if len(r.ExtractRules) > 0 && !res.Skipped {
-			resp := models.ResponseResult{
-				StatusCode: res.StatusCode,
-				Status:     res.StatusText,
-				Body:       res.Body,
-				TimingMs:   res.TimingMs,
-				SizeBytes:  res.SizeBytes,
-			}
-			for _, rule := range r.ExtractRules {
-				if rule.Source == "" || rule.Target == "" {
-					continue
-				}
-				if val := extractValueStatic(resp, rule); val != "" {
-					env[rule.Target] = val
-				}
-			}
+			applyExtractRules(env, r.ExtractRules, res)
 		}
 	}
 }
@@ -270,6 +242,7 @@ func executeRequestWithRetries(ctx context.Context, req models.RunnerRequest, as
 			StatusCode:  resp.StatusCode,
 			StatusText:  resp.Status,
 			Body:        resp.Body,
+			Headers:     resp.Headers,
 			TimingMs:    resp.TimingMs,
 			SizeBytes:   resp.SizeBytes,
 			Error:       resp.Error,
@@ -356,7 +329,11 @@ func singleResult(req models.RunnerRequest, resp models.ResponseResult, assertio
 }
 
 func resolvePayload(p models.RequestPayload, env map[string]string) models.RequestPayload {
-	p.ValidateURL = true
+	// Respect the payload's own ValidateURL flag instead of forcing it:
+	// importers (Postman/OpenAPI) already stamp true on shared requests,
+	// while forcing it here made the runner unable to test localhost APIs —
+	// the normal case for a local API client. Agent-driven surfaces that
+	// need the guard (MCP) set it themselves.
 	if !vars.HasVars(p.URL, p.Body, p.AuthValue, p.Headers, p.Params, p.BodyForm) {
 		return p
 	}
@@ -433,6 +410,28 @@ func resolveFaker(typ string) string {
 		return strconv.Itoa(rand.Intn(90000) + 10000)
 	default:
 		return ""
+	}
+}
+
+// applyExtractRules pulls values out of a finished run into env. Shared by
+// sequential and data-driven paths — the data-driven path previously fed
+// extraction an always-empty Body, so chained values silently vanished.
+func applyExtractRules(env map[string]string, rules []models.ExtractRule, res models.RequestRunResult) {
+	resp := models.ResponseResult{
+		StatusCode: res.StatusCode,
+		Status:     res.StatusText,
+		Body:       res.Body,
+		Headers:    res.Headers,
+		TimingMs:   res.TimingMs,
+		SizeBytes:  res.SizeBytes,
+	}
+	for _, rule := range rules {
+		if rule.Source == "" || rule.Target == "" {
+			continue
+		}
+		if val := extractValueStatic(resp, rule); val != "" {
+			env[rule.Target] = val
+		}
 	}
 }
 

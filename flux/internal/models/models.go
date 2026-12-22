@@ -263,18 +263,19 @@ type RunnerConfig struct {
 }
 
 type RequestRunResult struct {
-	RequestID       string   `json:"requestId"`
-	RequestName     string   `json:"requestName"`
-	Passed          bool     `json:"passed"`
-	StatusCode      int      `json:"statusCode"`
-	StatusText      string   `json:"statusText"`
-	Body            string   `json:"body,omitempty"`
-	TimingMs        int64    `json:"timingMs"`
-	SizeBytes       int64    `json:"sizeBytes"`
-	Error           string   `json:"error"`
-	AssertionErrors []string `json:"assertionErrors"`
-	Retries         int      `json:"retries,omitempty"`
-	Skipped         bool     `json:"skipped,omitempty"`
+	RequestID       string            `json:"requestId"`
+	RequestName     string            `json:"requestName"`
+	Passed          bool              `json:"passed"`
+	StatusCode      int               `json:"statusCode"`
+	StatusText      string            `json:"statusText"`
+	Body            string            `json:"body,omitempty"`
+	Headers         map[string]string `json:"headers,omitempty"`
+	TimingMs        int64             `json:"timingMs"`
+	SizeBytes       int64             `json:"sizeBytes"`
+	Error           string            `json:"error"`
+	AssertionErrors []string          `json:"assertionErrors"`
+	Retries         int               `json:"retries,omitempty"`
+	Skipped         bool              `json:"skipped,omitempty"`
 }
 
 type CollectionRunResult struct {

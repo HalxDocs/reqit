@@ -29,6 +29,9 @@ type Store struct {
 	envs   []models.Environment
 	active string
 	loaded bool
+	// saveWG tracks async saves kicked off by MergeVars so Flush can wait
+	// for them instead of losing the write on quit.
+	saveWG sync.WaitGroup
 }
 
 // NewStore returns a store for the environments in a workspace.
@@ -78,9 +81,29 @@ func (s *Store) load() error {
 	return nil
 }
 
-func (s *Store) save() error {
-	value := wrapper{Active: s.active, Environments: s.envs}
+// cloneEnvs deep-copies environments (including Vars slices) so snapshots
+// handed to async saves or callers never share backing arrays with the
+// store's live state.
+func cloneEnvs(envs []models.Environment) []models.Environment {
+	out := make([]models.Environment, len(envs))
+	for i, e := range envs {
+		out[i] = e
+		if e.Vars != nil {
+			vars := make([]models.EnvVar, len(e.Vars))
+			copy(vars, e.Vars)
+			out[i].Vars = vars
+		}
+	}
+	return out
+}
 
+func (s *Store) save() error {
+	// Caller holds s.mu; snapshot deep-copied so the write below may run
+	// unlocked without racing concurrent mutations.
+	return s.saveSnapshot(wrapper{Active: s.active, Environments: cloneEnvs(s.envs)})
+}
+
+func (s *Store) saveSnapshot(value wrapper) error {
 	// Encrypt when a key is available, so the values on disk are unreadable
 	// without the OS keychain.
 	if s.crypto != nil && s.crypto.HasKey() {
@@ -94,8 +117,7 @@ func (s *Store) save() error {
 		return atomicWrite(filepath.Join(s.dir, fileName), data)
 	}
 	return storage.SaveTo(s.dir, fileName, value)
-} // caller must hold s.mu (except when called from MergeVars goroutine, where it's safe
-// because no concurrent write will modify s.active/s.envs during the marshal)
+}
 
 // atomicWrite writes data to a temporary file and renames it over the target,
 // so a crash mid-write cannot truncate the previous file.
@@ -118,9 +140,7 @@ func (s *Store) Get() (Snapshot, error) {
 	if err := s.load(); err != nil {
 		return Snapshot{}, err
 	}
-	out := make([]models.Environment, len(s.envs))
-	copy(out, s.envs)
-	return Snapshot{Active: s.active, Environments: out}, nil
+	return Snapshot{Active: s.active, Environments: cloneEnvs(s.envs)}, nil
 }
 
 func (s *Store) Create(name string) (models.Environment, error) {
@@ -230,12 +250,20 @@ func (s *Store) MergeVars(vars map[string]string) error {
 				})
 			}
 		}
+		// Snapshot under the lock, then save unlocked: marshaling the live
+		// slices from a goroutine raced concurrent Create/Update/Delete.
+		snap := wrapper{Active: s.active, Environments: cloneEnvs(s.envs)}
+		s.saveWG.Add(1)
 		s.mu.Unlock()
-		go func() { _ = s.save() }()
+		go func() {
+			defer s.saveWG.Done()
+			_ = s.saveSnapshot(snap)
+		}()
 		return nil
 	}
 	s.mu.Unlock()
 	return nil
 }
 
-func (s *Store) Flush() {}
+// Flush waits for any in-flight async saves (MergeVars) to finish.
+func (s *Store) Flush() { s.saveWG.Wait() }

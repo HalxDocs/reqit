@@ -25,6 +25,37 @@ func newStore(t *testing.T, withKey bool) (*Store, string) {
 	return NewStore(dir, c), dir
 }
 
+// MergeVars saves asynchronously; hammering it alongside Update/Delete must
+// not race (run with -race) and Flush must make the writes durable.
+func TestMergeVarsConcurrentWithEdits(t *testing.T) {
+	s, _ := newStore(t, false)
+	env, err := s.Create("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 50; i++ {
+			_ = s.MergeVars(map[string]string{"k": "v"})
+			_ = s.Update(env.ID, "dev", []models.EnvVar{{Key: "k", Value: "v", Enabled: true}})
+			_, _ = s.Get()
+		}
+	}()
+	for i := 0; i < 50; i++ {
+		_ = s.MergeVars(map[string]string{"x": "y"})
+	}
+	<-done
+	s.Flush()
+	snap, err := s.Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Environments) != 1 {
+		t.Fatalf("environments = %+v", snap.Environments)
+	}
+}
+
 func TestEnvironmentsAreStoredInTheDataDir(t *testing.T) {
 	s, dir := newStore(t, false)
 

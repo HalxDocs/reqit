@@ -39,6 +39,16 @@ func pad(s string) string {
 	return s
 }
 
+// decodeSegment decodes one base64url JWT segment. RawURLEncoding rejects
+// "=" padding, so the raw (unpadded) form must be tried first; the padded
+// URLEncoding is the fallback for tokens that arrive pre-padded.
+func decodeSegment(s string) ([]byte, error) {
+	if b, err := base64.RawURLEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.URLEncoding.DecodeString(pad(s))
+}
+
 func Decode(token string) *DecodedToken {
 	result := &DecodedToken{}
 
@@ -49,27 +59,26 @@ func Decode(token string) *DecodedToken {
 	}
 
 	// Decode header
-	hBytes, err := base64.RawURLEncoding.DecodeString(pad(parts[0]))
+	hBytes, err := decodeSegment(parts[0])
 	if err != nil {
-		// try padded
-		hBytes, err = base64.StdEncoding.DecodeString(parts[0])
-		if err != nil {
-			result.Error = "failed to decode header: " + err.Error()
-			return result
-		}
+		result.Error = "failed to decode header: " + err.Error()
+		return result
 	}
-	json.Unmarshal(hBytes, &result.Header)
+	if err := json.Unmarshal(hBytes, &result.Header); err != nil {
+		result.Error = "failed to decode header: " + err.Error()
+		return result
+	}
 
 	// Decode claims
-	cBytes, err := base64.RawURLEncoding.DecodeString(pad(parts[1]))
+	cBytes, err := decodeSegment(parts[1])
 	if err != nil {
-		cBytes, err = base64.StdEncoding.DecodeString(parts[1])
-		if err != nil {
-			result.Error = "failed to decode claims: " + err.Error()
-			return result
-		}
+		result.Error = "failed to decode claims: " + err.Error()
+		return result
 	}
-	json.Unmarshal(cBytes, &result.Claims)
+	if err := json.Unmarshal(cBytes, &result.Claims); err != nil {
+		result.Error = "failed to decode claims: " + err.Error()
+		return result
+	}
 
 	// Check expiration
 	if exp, ok := result.Claims["exp"]; ok {

@@ -100,17 +100,26 @@ func Validate(doc *openapi3.T, method, rawURL string, statusCode int, body []byt
 	if respSpec != nil && respSpec.Value != nil && respSpec.Value.Content != nil {
 		mt := respSpec.Value.Content.Get("application/json")
 		if mt != nil && mt.Schema != nil && mt.Schema.Value != nil {
+			if len(body) >= 50*1024*1024 {
+				res.SkipReason = "body too large to validate (50 MB cap)"
+				res.Errors = errs
+				return res
+			}
 			var data interface{}
-			if len(body) < 50*1024*1024 {
-				if jsonErr := json.Unmarshal(body, &data); jsonErr == nil {
-					if vErr := mt.Schema.Value.VisitJSON(data); vErr != nil {
-						errs = append(errs, ValidationError{
-							Layer:   "body",
-							Field:   "",
-							Message: vErr.Error(),
-						})
-					}
-				}
+			if jsonErr := json.Unmarshal(body, &data); jsonErr != nil {
+				// A spec'd JSON body that does not parse is a violation,
+				// not a pass.
+				errs = append(errs, ValidationError{
+					Layer:   "body",
+					Field:   "",
+					Message: fmt.Sprintf("response body is not valid JSON: %v", jsonErr),
+				})
+			} else if vErr := mt.Schema.Value.VisitJSON(data); vErr != nil {
+				errs = append(errs, ValidationError{
+					Layer:   "body",
+					Field:   "",
+					Message: vErr.Error(),
+				})
 			}
 		}
 	}

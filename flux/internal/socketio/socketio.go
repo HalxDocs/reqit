@@ -21,7 +21,11 @@ const maxMessages = 1000
 // Client implements the Engine.IO v4 protocol (polling → WebSocket upgrade)
 // and the Socket.IO v4 protocol on top.
 type Client struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// writeMu serializes websocket writes: gorilla/websocket panics on
+	// concurrent WriteMessage (e.g. a pong from the read loop racing an
+	// Emit from a binding goroutine).
+	writeMu  sync.Mutex
 	status   string // "disconnected" | "connecting" | "connected" | "error"
 	url      string
 	sid      string
@@ -231,25 +235,53 @@ func (c *Client) Connect(rawURL, cookieHeader string, extraHeaders map[string]st
 	return nil
 }
 
-func (c *Client) applyHeaders(req *http.Request) {
-	if c.cookies != "" {
-		req.Header.Set("Cookie", c.cookies)
-	}
+// writeWS is the only path to WriteMessage: serialized, with a deadline so
+// a dead peer cannot wedge the read loop on a pong.
+func (c *Client) writeWS(ws *websocket.Conn, data []byte) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	defer ws.SetWriteDeadline(time.Time{})
+	return ws.WriteMessage(websocket.TextMessage, data)
+}
+
+// connSnapshot returns sid/cookies/headers under lock; Connect rewrites them
+// on reconnect and unlocked reads race it.
+func (c *Client) connSnapshot() (sid, cookies string, headers map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	headers = make(map[string]string, len(c.headers))
 	for k, v := range c.headers {
+		headers[k] = v
+	}
+	return c.sid, c.cookies, headers
+}
+
+func applyHeaderMap(dst interface{ Set(string, string) }, cookies string, headers map[string]string) {
+	if cookies != "" {
+		dst.Set("Cookie", cookies)
+	}
+	for k, v := range headers {
 		if !strings.EqualFold(k, "cookie") {
-			req.Header.Set(k, v)
+			dst.Set(k, v)
 		}
 	}
 }
 
+func (c *Client) applyHeaders(req *http.Request) {
+	_, cookies, headers := c.connSnapshot()
+	applyHeaderMap(req.Header, cookies, headers)
+}
+
 // pollLoop reads Engine.IO packets via HTTP long-polling.
 func (c *Client) pollLoop(ctx context.Context, base *url.URL, basePath string) {
+	sid, _, _ := c.connSnapshot()
 	pollURL := base.ResolveReference(&url.URL{
 		Path: basePath,
 		RawQuery: url.Values{
 			"EIO":       {"4"},
 			"transport": {"polling"},
-			"sid":       {c.sid},
+			"sid":       {sid},
 		}.Encode(),
 	}).String()
 
@@ -279,7 +311,7 @@ func (c *Client) pollLoop(ctx context.Context, base *url.URL, basePath string) {
 			}
 		}
 
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 		resp.Body.Close()
 		if err != nil {
 			continue
@@ -356,7 +388,7 @@ func (c *Client) sendEnginePacket(pktType byte, payload ...string) {
 
 	// Prefer WebSocket if connected.
 	if ws != nil {
-		ws.WriteMessage(websocket.TextMessage, []byte(data))
+		_ = c.writeWS(ws, []byte(data))
 		return
 	}
 
@@ -519,12 +551,13 @@ func (c *Client) handleSocketIOEvent(raw string) {
 
 // wsUpgrade upgrades the connection to WebSocket for bidirectional messaging.
 func (c *Client) wsUpgrade(ctx context.Context, base *url.URL, basePath string) {
+	sid, cookies, headers := c.connSnapshot()
 	wsURL := base.ResolveReference(&url.URL{
 		Path: basePath,
 		RawQuery: url.Values{
 			"EIO":       {"4"},
 			"transport": {"websocket"},
-			"sid":       {c.sid},
+			"sid":       {sid},
 		}.Encode(),
 	}).String()
 
@@ -537,14 +570,7 @@ func (c *Client) wsUpgrade(ctx context.Context, base *url.URL, basePath string) 
 
 	dialer := websocket.DefaultDialer
 	header := http.Header{}
-	if c.cookies != "" {
-		header.Set("Cookie", c.cookies)
-	}
-	for k, v := range c.headers {
-		if !strings.EqualFold(k, "cookie") {
-			header.Set(k, v)
-		}
-	}
+	applyHeaderMap(header, cookies, headers)
 
 	ws, _, err := dialer.Dial(wsURL, header)
 	if err != nil {
@@ -622,7 +648,7 @@ func (c *Client) Emit(event string, data interface{}) error {
 	pkt := "42" + string(payload)
 
 	if ws != nil {
-		if err := ws.WriteMessage(websocket.TextMessage, []byte(pkt)); err != nil {
+		if err := c.writeWS(ws, []byte(pkt)); err != nil {
 			return err
 		}
 	} else if sid != "" {

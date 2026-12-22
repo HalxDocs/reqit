@@ -13,14 +13,36 @@ import (
 	"flux/internal/trust"
 )
 
+// Test seams: production defaults keep the historical behaviour.
+var (
+	sampleBufferSize = 10000
+	nextJitter       = func() time.Duration { return time.Duration(100+rand.Intn(400)) * time.Millisecond }
+)
+
 func RunLoadTest(config models.LoadTestConfig, jar http.CookieJar) models.LoadTestResult {
 	start := time.Now()
 
 	var (
 		wg       sync.WaitGroup
 		stopCh   = make(chan struct{})
-		sampleCh = make(chan models.LoadTestSample, 10000)
+		sampleCh = make(chan models.LoadTestSample, sampleBufferSize)
 	)
+
+	// Drain samples concurrently. Previously collection started only after
+	// wg.Wait(), so once the buffer filled, producers blocked on send
+	// forever and the test hung (past 10k samples).
+	var samplesMu sync.Mutex
+	samples := make([]models.LoadTestSample, 0, sampleBufferSize)
+	var collectWg sync.WaitGroup
+	collectWg.Add(1)
+	go func() {
+		defer collectWg.Done()
+		for s := range sampleCh {
+			samplesMu.Lock()
+			samples = append(samples, s)
+			samplesMu.Unlock()
+		}
+	}()
 
 	vus := config.VUs
 	if vus < 1 {
@@ -114,8 +136,7 @@ func RunLoadTest(config models.LoadTestConfig, jar http.CookieJar) models.LoadTe
 
 				iterCount++
 
-				jitter := time.Duration(100+rand.Intn(400)) * time.Millisecond
-				time.Sleep(jitter)
+				time.Sleep(nextJitter())
 			}
 		}(vu)
 	}
@@ -127,11 +148,7 @@ func RunLoadTest(config models.LoadTestConfig, jar http.CookieJar) models.LoadTe
 
 	wg.Wait()
 	close(sampleCh)
-
-	samples := make([]models.LoadTestSample, 0, cap(sampleCh))
-	for s := range sampleCh {
-		samples = append(samples, s)
-	}
+	collectWg.Wait()
 
 	elapsed := time.Since(start).Milliseconds()
 	passed := 0
