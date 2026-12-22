@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && node -e \"require('fs').writeFileSync('dist/.gitkeep','')\"",
-    "build:web": "tsc --noEmit && vite build --mode web",
+    "build:web": "tsc --noEmit && vite build --mode web && node -e \"require('fs').renameSync('dist-web/web.html','dist-web/index.html')\"",
     "preview": "vite preview",
     "preview:web": "vite preview --mode web --outDir dist-web",
     "test": "vitest run --mode test",

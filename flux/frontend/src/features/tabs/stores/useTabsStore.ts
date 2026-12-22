@@ -4,6 +4,8 @@ import { uid } from "@/shared/lib/id";
 import { useRequestStore } from "@/features/request/stores/useRequestStore";
 import { useResponseStore } from "@/features/request/stores/useResponseStore";
 import { showConfirm } from "@/shared/components/ConfirmModal";
+import { snapshotRequestState } from "@/features/request/lib/snapshotRequest";
+import { sanitizeOAuth2Config } from "@/features/presets/stores/usePresetStore";
 
 export interface Tab {
   id: string;
@@ -61,35 +63,15 @@ const newTab = (overrides: Partial<Tab> = {}): Tab => ({
   ...overrides,
 });
 
+// Field selection delegates to snapshotRequestState (the single source of
+// truth shared with undo) — a hand-kept copy here previously drifted from
+// it. Only the concrete defaults for optional fields are reapplied.
 const pickRequestState = (): RequestState => {
-  const s = useRequestStore.getState();
+  const s = snapshotRequestState();
   return {
-    method: s.method,
-    url: s.url,
-    params: s.params,
-    headers: s.headers,
-    bodyType: s.bodyType,
-    bodyRaw: s.bodyRaw,
-    bodyForm: s.bodyForm,
-    authType: s.authType,
-    authToken: s.authToken,
-    authUser: s.authUser,
-    authPass: s.authPass,
+    ...s,
     authUsername: s.authUsername ?? "",
     authPassword: s.authPassword ?? "",
-    authKeyName: s.authKeyName,
-    authKeyValue: s.authKeyValue,
-    authKeyIn: s.authKeyIn,
-    oauth2Config: s.oauth2Config,
-    clientCert: s.clientCert,
-    clientKey: s.clientKey,
-    preSetVars: s.preSetVars,
-    extractRules: s.extractRules,
-    graphqlQuery: s.graphqlQuery,
-    graphqlVariables: s.graphqlVariables,
-    preScript: s.preScript,
-    postScript: s.postScript,
-    notes: s.notes,
     timeout: s.timeout ?? 0,
     grpcService: s.grpcService ?? "",
     grpcMethod: s.grpcMethod ?? "",
@@ -141,11 +123,47 @@ type TabsStore = {
   resetTabs: () => void;
 };
 
+// Tabs persist on (nearly) every keystroke, so the on-disk copy must never
+// hold live credentials: OAuth secrets go through the same sanitizer presets
+// use, passwords/API keys/the mTLS private key are stripped (the in-memory
+// tab keeps them; a recovered tab just asks the user to re-enter), and
+// response bodies are truncated so a large payload cannot blow the ~5 MB
+// localStorage quota and silently disable crash recovery.
+const PERSIST_BODY_LIMIT = 64 * 1024;
+
+function sanitizeTabForPersist(tab: Tab): Tab {
+  const r = tab.request;
+  return {
+    ...tab,
+    request: {
+      ...r,
+      authToken: "",
+      authPass: "",
+      authPassword: "",
+      authKeyValue: "",
+      clientKey: "",
+      oauth2Config: sanitizeOAuth2Config(r.oauth2Config),
+    },
+    response:
+      tab.response && tab.response.body.length > PERSIST_BODY_LIMIT
+        ? { ...tab.response, body: tab.response.body.slice(0, PERSIST_BODY_LIMIT) }
+        : tab.response,
+  };
+}
+
 function persist(state: { tabs: Tab[]; activeID: string }) {
+  const attempt = (tabs: Tab[]) => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ tabs, activeID: state.activeID }));
+  };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    attempt(state.tabs.map(sanitizeTabForPersist));
   } catch {
-    // ignore quota
+    // Quota: retry once without response bodies before giving up.
+    try {
+      attempt(state.tabs.map((t) => ({ ...sanitizeTabForPersist(t), response: null })));
+    } catch (e) {
+      console.warn("reqit: could not persist tabs (storage quota):", e);
+    }
   }
 }
 
@@ -155,6 +173,8 @@ function readPersisted(): { tabs: Tab[]; activeID: string } | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || !Array.isArray(parsed.tabs) || parsed.tabs.length === 0) return null;
+    // Scrub credentials persisted by older builds, same as persist() does.
+    parsed.tabs = parsed.tabs.map((t: Tab) => sanitizeTabForPersist(t));
     return parsed;
   } catch {
     return null;

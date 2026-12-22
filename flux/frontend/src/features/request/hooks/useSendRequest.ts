@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { SendRequestStream, SetEnvVar, UpdateSavedRequest, VaultGetSecret } from "../../../../wailsjs/go/main/App";
-import { EventsOn, EventsOff } from "../../../../wailsjs/runtime/runtime";
+import { EventsOn } from "../../../../wailsjs/runtime/runtime";
 import { useRequestStore } from "@/features/request/stores/useRequestStore";
 import { useResponseStore, type SSEStreamEvent } from "@/features/request/stores/useResponseStore";
 import { useHistoryStore } from "@/features/history/stores/useHistoryStore";
@@ -84,6 +84,14 @@ export function useSendRequest() {
       return;
     }
 
+    // In-flight guard, set synchronously BEFORE any await below (vault
+    // resolution, PreSetVars). Previously isLoading flipped only after
+    // those awaits, so a second Ctrl+Enter in that window double-sent and
+    // the two sends' global EventsOff teardowns killed each other's
+    // listeners, hanging the first promise forever.
+    if (useResponseStore.getState().isLoading) return;
+    setLoading(true);
+
     // Run security checks before sending
     const warnings = runSecurityChecks(requestState);
     setSecurityWarnings(warnings);
@@ -134,6 +142,10 @@ export function useSendRequest() {
     setLoading(true);
     const sessionID = makeSessionID();
 
+    // Per-subscription unsubscribe functions (EventsOn returns one).
+    // EventsOff(name) removes EVERY listener for that event — including
+    // other components' — so teardown must use these, never EventsOff.
+    let cleanupListeners = () => {};
     try {
       // Stream through SendRequestStream so SSE responses are shown live while
       // non-stream responses arrive atomically via the sse:done event.
@@ -143,17 +155,29 @@ export function useSendRequest() {
           appendStreamEvent(payload.event);
           setStreaming(true);
         };
+        const offEvent = EventsOn("sse:event", onEvent);
+        const timer = setTimeout(() => {
+          offEvent();
+          offDone();
+          reject(new Error("request timed out after 5 minutes"));
+        }, 5 * 60 * 1000);
         const onDone = (payload: { sessionId: string; result: ResponseResult }) => {
           if (payload?.sessionId !== sessionID) return;
-          EventsOff("sse:event");
-          EventsOff("sse:done");
+          clearTimeout(timer);
+          offEvent();
+          offDone();
           resolve(payload.result);
         };
-        EventsOn("sse:event", onEvent);
-        EventsOn("sse:done", onDone);
+        const offDone = EventsOn("sse:done", onDone);
+        cleanupListeners = () => {
+          clearTimeout(timer);
+          offEvent();
+          offDone();
+        };
         SendRequestStream(sessionID, payloadForSend(vaultVars) as never).catch((err: unknown) => {
-          EventsOff("sse:event");
-          EventsOff("sse:done");
+          clearTimeout(timer);
+          offEvent();
+          offDone();
           reject(err);
         });
       });
@@ -221,8 +245,7 @@ export function useSendRequest() {
         cookies: [],
       });
     } finally {
-      EventsOff("sse:event");
-      EventsOff("sse:done");
+      cleanupListeners();
       refreshHistory().catch(() => undefined);
     }
   }, [setLoading, setResponse, setSecurityWarnings, appendStreamEvent, setStreaming, refreshHistory]);

@@ -66,6 +66,12 @@ jobs:
         working-directory: flux/frontend
         run: npm run build:web
 
+      # _redirects and static hosts expect index.html at the root; the vite
+      # entry is web.html, so build:web renames it — assert it happened.
+      - name: Web entry point exists
+        working-directory: flux/frontend
+        run: test -f dist-web/index.html
+
   # ── OAuth 2.0 against a real provider ────────────────────────────────────
   # The oauth2 engine is the part of reqit most likely to break silently: a
   # change that keeps every unit test green can still fail a real provider.

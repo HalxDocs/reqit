@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from "react";
 import { Eye, Table, MapPin, BarChart3 } from "lucide-react";
 import { useResponseStore } from "@/features/request/stores/useResponseStore";
-import { consumePendingVisualizer, renderTemplate } from "@/features/response/lib/visualizerRegistry";
+import { consumePendingVisualizer, renderTemplate, rowsToHtml } from "@/features/response/lib/visualizerRegistry";
 import { cn } from "@/shared/lib/cn";
 
 const EXAMPLES: Record<string, { label: string; template: string; data: any }> = {
@@ -59,11 +59,7 @@ export function VisualizerView() {
       let html = template;
       // Inject a simple {{rows}} helper for table example
       if (html.includes("{{rows}}") && Array.isArray(data)) {
-        const rows = data.slice(0, 50).map((row: any) => {
-          const cells = Object.values(row).map((v) => `<td style="padding:6px;border-top:1px solid #2A2A2A">${String(v ?? "")}</td>`).join("");
-          return `<tr>${cells}</tr>`;
-        }).join("");
-        html = html.replace(/\{\{\s*rows\s*\}\}/g, rows);
+        html = html.replace(/\{\{\s*rows\s*\}\}/g, rowsToHtml(data));
       }
       if (html.includes("{{bars}}") && Array.isArray(data)) {
         const max = Math.max(...data.map((d: any) => Number(d.value ?? d.count ?? 1)), 1);

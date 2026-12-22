@@ -35,8 +35,26 @@ registerVisualizer("table", (body) => {
   }
 });
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Build <tr> markup for an array-of-objects response. Cell values are
+ * REMOTE data (any API can return markup) and the result lands in
+ * dangerouslySetInnerHTML, so every value is escaped — an unescaped
+ * `<img onerror>` cell would otherwise execute in the webview.
+ */
+export function rowsToHtml(data: unknown[]): string {
+  return data
+    .slice(0, 50)
+    .map((row) => {
+      const cells = Object.values(row as Record<string, unknown>)
+        .map((v) => `<td style="padding:6px;border-top:1px solid #2A2A2A">${escapeHtml(String(v ?? ""))}</td>`)
+        .join("");
+      return `<tr>${cells}</tr>`;
+    })
+    .join("");
 }
 
 // Expose a global for post-response scripts that run in the frontend's JS

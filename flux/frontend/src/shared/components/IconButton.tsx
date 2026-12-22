@@ -21,6 +21,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
       ref={ref}
       type="button"
       title={tooltip}
+      aria-label={tooltip}
       className={cn(
         "p-0.5 rounded transition-colors",
         toneClass[tone],

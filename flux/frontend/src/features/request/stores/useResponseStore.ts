@@ -2,6 +2,9 @@ import { create } from "zustand";
 import type { ResponseResult } from "@/features/request/types/request";
 import type { SecurityWarning } from "@/features/request/lib/securityCheck";
 
+export const MAX_STREAM_EVENTS = 1000;
+export const MAX_STREAM_BODY = 1024 * 1024;
+
 export interface SSEStreamEvent {
   event?: string;
   id?: string;
@@ -40,10 +43,17 @@ export const useResponseStore = create<ResponseStore>((set, get) => ({
   setStreaming: (streaming) => set({ streaming }),
   appendStreamEvent: (ev) => {
     const state = get();
-    const events = [...state.streamEvents, ev];
-    // Grow the live body as events arrive so the Body view updates in real time.
+    // Cap retained events (socket store caps at 1000 too): a long-lived
+    // stream otherwise grows memory without bound for the whole session.
+    const events = [...state.streamEvents, ev].slice(-MAX_STREAM_EVENTS);
+    // Grow the live body as events arrive so the Body view updates in real
+    // time — but cap it: unbounded concat makes every event O(n) on the
+    // whole accumulated body and freezes log-tail style streams.
     const prev = state.response;
-    const nextBody = (prev?.body ?? "") + (ev.data ?? "") + "\n";
+    let nextBody = (prev?.body ?? "") + (ev.data ?? "") + "\n";
+    if (nextBody.length > MAX_STREAM_BODY) {
+      nextBody = nextBody.slice(-MAX_STREAM_BODY);
+    }
     set({
       streamEvents: events,
       response: prev
