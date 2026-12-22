@@ -29,7 +29,8 @@ func handleListCollections(wsDir string) ToolHandler {
 func handleGetCollection(wsDir string) ToolHandler {
 	return func(args json.RawMessage) (string, error) {
 		var p struct {
-			Name string `json:"name"`
+			Name           string `json:"name"`
+			IncludeSecrets bool   `json:"includeSecrets"`
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
 			return "", err
@@ -41,7 +42,7 @@ func handleGetCollection(wsDir string) ToolHandler {
 		}
 		for _, c := range all {
 			if c.Name == p.Name {
-				b, err := json.MarshalIndent(c, "", "  ")
+				b, err := json.MarshalIndent(redactCollection(c, p.IncludeSecrets), "", "  ")
 				if err != nil {
 					return "", fmt.Errorf("marshal collection: %w", err)
 				}

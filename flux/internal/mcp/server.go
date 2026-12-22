@@ -192,11 +192,12 @@ func (s *Server) handleRequest(req Request) Response {
 	} else if tr, ok := resp.Result.(ToolResult); ok && tr.IsError {
 		status = "error"
 	}
+	persistedParams := redactTrafficParams(toolName, req.Params)
 	entry := TrafficEntry{
 		Method:    req.Method,
 		ToolName:  toolName,
 		RequestID: req.ID,
-		Params:    req.Params,
+		Params:    persistedParams,
 		Status:    status,
 		LatencyMs: latency,
 		Direction: "res",
@@ -215,17 +216,12 @@ func (s *Server) handleRequest(req Request) Response {
 		entry.Error = resp.Error
 		entry.Raw = resp.Error.Message
 	}
-	if req.Params != nil && entry.Raw == "" {
-		if len(req.Params) > 4000 {
-			entry.Raw = string(req.Params[:4000])
+	if len(persistedParams) > 0 && entry.Raw == "" {
+		if len(persistedParams) > 4000 {
+			entry.Raw = string(persistedParams[:4000])
 		} else {
-			entry.Raw = string(req.Params)
+			entry.Raw = string(persistedParams)
 		}
-	}
-	if len(req.Params) > 0 && entry.Params == nil {
-		entry.Params = req.Params
-	} else if req.Params != nil {
-		entry.Params = req.Params
 	}
 	// Also capture raw request for search
 	if entry.Raw == "" && req.Method != "" {

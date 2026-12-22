@@ -30,21 +30,41 @@ func ReqitInit(repoRoot string) error {
 		".reqit/cookies.json\n" +
 		".reqit/locks/\n" +
 		".reqit/runs/\n" +
+		".reqit/mcp_traffic.json\n" +
 		".reqit/**/*.secrets.json\n" +
 		".reqit/**/local.json\n"
 	return appendIfMissing(gitignorePath, entry)
 }
 
-// appendIfMissing appends text to a file if it doesn't already contain it.
+// appendIfMissing appends any lines of text not already present in the
+// file. Per-line (rather than whole-block) so workspaces initialized before
+// a line was added still pick it up on the next init.
 func appendIfMissing(path, text string) error {
 	existing := ""
 	if data, err := os.ReadFile(path); err == nil {
 		existing = string(data)
 	}
 
-	if strings.Contains(existing, text) {
+	var missing []string
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" {
+			continue
+		}
+		found := false
+		for _, have := range strings.Split(existing, "\n") {
+			if have == line {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, line)
+		}
+	}
+	if len(missing) == 0 {
 		return nil // already present
 	}
+	text = "\n" + strings.Join(missing, "\n") + "\n"
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {

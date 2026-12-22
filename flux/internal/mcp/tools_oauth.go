@@ -3,10 +3,14 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"flux/internal/security"
 )
 
 func handleOAuthDiscover() ToolHandler {
@@ -32,7 +36,31 @@ func handleOAuthDiscover() ToolHandler {
 	}
 }
 
+// validateIssuerURL gates discovery fetches: http/https only, and the host
+// must pass the SSRF guard — except loopback, where local dev IdPs
+// (Keycloak in Docker, etc.) legitimately live.
+func validateIssuerURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid issuer URL: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("issuer URL must be http or https")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("issuer URL has no host")
+	}
+	if isLoopbackHost(u.Hostname()) {
+		return nil
+	}
+	return security.ValidateURL(raw)
+}
+
 func discoverGeneric(issuer string) (map[string]any, error) {
+	if err := validateIssuerURL(issuer); err != nil {
+		return nil, err
+	}
 	// Try both OIDC and RFC 8414 well-known paths.
 	issuer = strings.TrimRight(issuer, "/")
 	paths := []string{
@@ -59,7 +87,20 @@ func discoverGeneric(issuer string) (map[string]any, error) {
 }
 
 func httpGetJSON(u string) (map[string]any, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+	if err := validateIssuerURL(u); err != nil {
+		return nil, err
+	}
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		// Re-validate every redirect hop so a public URL cannot bounce the
+		// fetch onto a private address.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("too many redirects")
+			}
+			return validateIssuerURL(req.URL.String())
+		},
+	}
 	req, err := http.NewRequest("GET", u, nil)
 	if err != nil {
 		return nil, err
@@ -74,7 +115,7 @@ func httpGetJSON(u string) (map[string]any, error) {
 		return nil, fmt.Errorf("%s returned %d", u, resp.StatusCode)
 	}
 	var m map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&m); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&m); err != nil {
 		return nil, err
 	}
 	return m, nil

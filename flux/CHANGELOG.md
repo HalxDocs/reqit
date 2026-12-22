@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- **MCP HTTP transport now requires a bearer token** and binds loopback by
+  default (`--host` to override). Previously the CLI bound all interfaces with
+  `Access-Control-Allow-Origin: *` and no auth, so any LAN host or website
+  could call mutating tools. Token: `REQIT_MCP_TOKEN` or the generated
+  `~/.config/flux/mcp-token` (0600); browser Origins are limited to loopback.
+- **MCP read tools mask secrets by default** — `get_environment`,
+  `get_collection` and `get_request` replace env values, auth values, OAuth
+  tokens, client keys and credential headers with `«redacted»`
+  (`"includeSecrets": true` opts back in). Credential-bearing arguments are
+  also dropped from the persisted MCP traffic log, and
+  `.reqit/mcp_traffic.json` is now gitignored (existing workspaces pick the
+  rule up on the next git init).
+- **Hardened `oauth_discover`** (SSRF guard with loopback-dev-IdP exception,
+  redirect re-validation, 256 KB body cap) and the git history tools
+  (ref validation, integer-clamped `limit` — closes flag injection via
+  agent-supplied refs).
+
 ## [2.6.1] - 2026-11-17 — macOS Launch Fixes
 
 ### Fixed

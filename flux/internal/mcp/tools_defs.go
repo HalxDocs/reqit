@@ -9,9 +9,10 @@ var toolDefs = []Tool{
 	},
 	{
 		Name:        "get_collection",
-		Description: "Get a collection and all its requests by name",
+		Description: "Get a collection and all its requests by name. Credential fields (auth values, tokens, client keys, secret-named headers/variables) are masked as «redacted» unless includeSecrets is true.",
 		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{
-			"name": {Type: "string", Description: "Collection name"},
+			"name":           {Type: "string", Description: "Collection name"},
+			"includeSecrets": {Type: "boolean", Description: "Reveal credential values instead of masking them (default false)"},
 		}, Required: []string{"name"}},
 	},
 	{
@@ -61,9 +62,10 @@ var toolDefs = []Tool{
 	},
 	{
 		Name:        "get_environment",
-		Description: "Get an environment and its variables by name",
+		Description: "Get an environment and its variables by name. Variable values are masked as «redacted» unless includeSecrets is true.",
 		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{
-			"name": {Type: "string", Description: "Environment name"},
+			"name":           {Type: "string", Description: "Environment name"},
+			"includeSecrets": {Type: "boolean", Description: "Reveal variable values instead of masking them (default false)"},
 		}, Required: []string{"name"}},
 	},
 	{
@@ -188,10 +190,11 @@ var toolDefs = []Tool{
 	},
 	{
 		Name:        "get_request",
-		Description: "Get a single request by collection and request name, with full payload (headers, body, auth).",
+		Description: "Get a single request by collection and request name, with full payload (headers, body, auth). Credential fields are masked as «redacted» unless includeSecrets is true.",
 		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{
-			"collection": {Type: "string", Description: "Collection name"},
-			"request":    {Type: "string", Description: "Request name"},
+			"collection":     {Type: "string", Description: "Collection name"},
+			"request":        {Type: "string", Description: "Request name"},
+			"includeSecrets": {Type: "boolean", Description: "Reveal credential values instead of masking them (default false)"},
 		}, Required: []string{"collection", "request"}},
 	},
 }

@@ -34,7 +34,8 @@ func handleListEnvironments(wsDir string) ToolHandler {
 func handleGetEnvironment(wsDir string) ToolHandler {
 	return func(args json.RawMessage) (string, error) {
 		var p struct {
-			Name string `json:"name"`
+			Name           string `json:"name"`
+			IncludeSecrets bool   `json:"includeSecrets"`
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
 			return "", err
@@ -46,7 +47,7 @@ func handleGetEnvironment(wsDir string) ToolHandler {
 		}
 		for _, e := range snap.Environments {
 			if e.Name == p.Name {
-				b, err := json.MarshalIndent(e, "", "  ")
+				b, err := json.MarshalIndent(redactEnvironment(e, p.IncludeSecrets), "", "  ")
 				if err != nil {
 					return "", fmt.Errorf("marshal environment: %w", err)
 				}
@@ -91,7 +92,7 @@ func handleSetVariable(wsDir string) ToolHandler {
 				if err := es.Update(e.ID, e.Name, snap.Environments[i].Vars); err != nil {
 					return "", err
 				}
-				return fmt.Sprintf("Set %s=%s in environment %q", p.Key, p.Value, p.Environment), nil
+				return fmt.Sprintf("Set variable %q in environment %q", p.Key, p.Environment), nil
 			}
 		}
 		return "", fmt.Errorf("environment not found: %s", p.Environment)

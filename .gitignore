@@ -50,3 +50,6 @@ scan-leaked-secrets.py
 # Logs
 *.log
 npm-debug.log*
+
+# reqit workspace secrets / local state
+.reqit/mcp_traffic.json

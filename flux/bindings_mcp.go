@@ -18,6 +18,9 @@ type MCPStatus struct {
 	StdioCommand string `json:"stdioCommand"`
 	HTTPUrl      string `json:"httpUrl"`
 	ToolCount    int    `json:"toolCount"`
+	// Token is the bearer token the HTTP transport requires; only populated
+	// while the HTTP server is running so status polls don't mint one.
+	Token string `json:"token"`
 }
 
 var (
@@ -39,12 +42,17 @@ func (a *App) GetMCPStatus() MCPStatus {
 		httpUrl = fmt.Sprintf("http://127.0.0.1:%d/mcp", port)
 	}
 
+	token := ""
+	if running {
+		token = mcp.MCPToken()
+	}
 	return MCPStatus{
 		Running:      running,
 		Port:         port,
 		StdioCommand: exe + " mcp",
 		HTTPUrl:      httpUrl,
 		ToolCount:    len(mcpToolNames()),
+		Token:        token,
 	}
 }
 

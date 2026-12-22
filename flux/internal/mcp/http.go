@@ -16,13 +16,20 @@ import (
 // upgrades to an event stream for tools/list polling.
 
 type HTTPServer struct {
-	mcp *Server
-	mu  sync.Mutex
+	mcp   *Server
+	token string
+	mu    sync.Mutex
 }
 
-// NewHTTPServer wraps an existing MCP Server for HTTP transport.
+// NewHTTPServer wraps an existing MCP Server for HTTP transport. The bearer
+// token is resolved via MCPToken() (REQIT_MCP_TOKEN or ~/.config/flux/mcp-token).
 func NewHTTPServer(mcp *Server) *HTTPServer {
-	return &HTTPServer{mcp: mcp}
+	return &HTTPServer{mcp: mcp, token: MCPToken()}
+}
+
+// NewHTTPServerWithToken wraps a Server with an explicit bearer token.
+func NewHTTPServerWithToken(mcp *Server, token string) *HTTPServer {
+	return &HTTPServer{mcp: mcp, token: token}
 }
 
 // Handler returns an http.Handler that serves the MCP endpoints:
@@ -41,7 +48,35 @@ func (h *HTTPServer) Handler() http.Handler {
 	mux.HandleFunc("/health", h.handleHealth)
 	mux.HandleFunc("/tools", h.handleToolsREST)
 	mux.HandleFunc("/", h.handleRoot)
-	return withCORS(mux)
+	return withCORS(h.withAuth(mux))
+}
+
+// withAuth requires the bearer token for every endpoint except /health and
+// the discovery redirect, and rejects non-loopback browser Origins (the
+// DNS-rebinding defence from the Streamable HTTP spec). Fails closed when
+// no token is configured.
+func (h *HTTPServer) withAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health", "/.well-known/mcp":
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !loopbackOrigin(r) {
+			http.Error(w, "forbidden origin", http.StatusForbidden)
+			return
+		}
+		if h.token == "" {
+			http.Error(w, "mcp token unavailable: set REQIT_MCP_TOKEN", http.StatusInternalServerError)
+			return
+		}
+		if !authorized(r, h.token) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="reqit-mcp"`)
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *HTTPServer) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +142,7 @@ func (h *HTTPServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if v := r.Header.Get("MCP-Protocol-Version"); v != "" {
 		w.Header().Set("MCP-Protocol-Version", v)
 	}
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 	if err != nil {
 		writeRPCError(w, nil, -32700, "parse error")
 		return
@@ -161,7 +196,12 @@ func writeRPCError(w http.ResponseWriter, id json.RawMessage, code int, msg stri
 
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		// Only local pages get a CORS grant; never "*": the transport carries
+		// a bearer token and credential-shaped tool calls.
+		if origin := r.Header.Get("Origin"); origin != "" && loopbackOrigin(r) {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+		}
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, Authorization, Mcp-Session-Id, MCP-Protocol-Version")
 		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")

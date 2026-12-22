@@ -2,12 +2,44 @@ package mcp
 
 import (
 	"encoding/json"
-	"flux/internal/collections"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+
+	"flux/internal/collections"
+	"flux/internal/security"
 )
+
+// parseHistoryLimit accepts the limit as a JSON number or string, clamps it
+// to 1..100, and falls back to 10 for anything unparseable — including
+// flag-shaped strings like "-output=/tmp/x".
+func parseHistoryLimit(raw json.RawMessage) int {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 10
+	}
+	if len(s) > 0 && s[0] == '"' {
+		var str string
+		if err := json.Unmarshal(raw, &str); err != nil {
+			return 10
+		}
+		s = strings.TrimSpace(str)
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 10
+	}
+	if n < 1 {
+		return 1
+	}
+	if n > 100 {
+		return 100
+	}
+	return n
+}
 
 func handleDiffCollection(wsDir string) ToolHandler {
 	return func(args json.RawMessage) (string, error) {
@@ -16,6 +48,13 @@ func handleDiffCollection(wsDir string) ToolHandler {
 			To   string `json:"to"`
 		}
 		json.Unmarshal(args, &p)
+		for _, ref := range []string{p.From, p.To} {
+			if ref != "" {
+				if err := security.SanitizeExecArg(ref); err != nil {
+					return "", fmt.Errorf("invalid git ref %q: %w", ref, err)
+				}
+			}
+		}
 
 		reqitDir := filepath.Join(wsDir, ".reqit")
 		if _, err := os.Stat(reqitDir); os.IsNotExist(err) {
@@ -47,21 +86,18 @@ func handleDiffCollection(wsDir string) ToolHandler {
 func handleGetCollectionHistory(wsDir string) ToolHandler {
 	return func(args json.RawMessage) (string, error) {
 		var p struct {
-			Limit string `json:"limit"`
+			Limit json.RawMessage `json:"limit"`
 		}
 		json.Unmarshal(args, &p)
 
-		limit := "10"
-		if p.Limit != "" {
-			limit = p.Limit
-		}
+		limit := fmt.Sprintf("-%d", parseHistoryLimit(p.Limit))
 
 		reqitDir := filepath.Join(wsDir, ".reqit")
 		if _, err := os.Stat(reqitDir); os.IsNotExist(err) {
 			return "No .reqit/ directory found.", nil
 		}
 
-		cmd := exec.Command("git", "log", "--oneline", "-"+limit, "--", reqitDir)
+		cmd := exec.Command("git", "log", "--oneline", limit, "--", reqitDir)
 		cmd.Dir = wsDir
 		out, err := cmd.CombinedOutput()
 		if err != nil {

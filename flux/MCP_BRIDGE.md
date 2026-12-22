@@ -33,6 +33,10 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | ./build/bin/
 
 CORS allows `Authorization`, `Mcp-Session-Id`, `MCP-Protocol-Version`; server echoes the client's `MCP-Protocol-Version` (`2024-11-05` / `2025-03-26` / `2025-06-18`) for universal negotiation.
 
+**Auth & binding (HTTP):** the listener binds `127.0.0.1` by default (`--host` to override) and every endpoint except `/health` requires `Authorization: Bearer <token>`. The token comes from `REQIT_MCP_TOKEN` or a generated `~/.config/flux/mcp-token` (0600); the CLI prints it at startup and the desktop MCP panel exposes it while the server runs. Browser `Origin`s are only accepted from loopback pages. Remote configs need the header, e.g. OpenCode: `"headers": {"Authorization": "Bearer <token>"}`.
+
+**Secret redaction:** `get_environment`, `get_collection` and `get_request` mask credential values (env values, auth values, OAuth tokens, client keys, `Authorization`-style headers) as `«redacted»` unless called with `"includeSecrets": true`. The traffic log (`.reqit/mcp_traffic.json`, gitignored) drops credential-bearing tool arguments before writing.
+
 Examples:
 
 ```bash

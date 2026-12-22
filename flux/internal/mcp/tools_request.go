@@ -9,8 +9,9 @@ import (
 func handleGetRequest(wsDir string) ToolHandler {
 	return func(args json.RawMessage) (string, error) {
 		var p struct {
-			Collection string `json:"collection"`
-			Request    string `json:"request"`
+			Collection     string `json:"collection"`
+			Request        string `json:"request"`
+			IncludeSecrets bool   `json:"includeSecrets"`
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
 			return "", err
@@ -24,7 +25,7 @@ func handleGetRequest(wsDir string) ToolHandler {
 			if c.Name == p.Collection {
 				for _, r := range c.Requests {
 					if r.Name == p.Request {
-						b, _ := json.MarshalIndent(r, "", "  ")
+						b, _ := json.MarshalIndent(redactRequest(r, p.IncludeSecrets), "", "  ")
 						return string(b), nil
 					}
 				}
