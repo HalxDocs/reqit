@@ -94,7 +94,7 @@ func (h *HTTPServer) handleRoot(w http.ResponseWriter, r *http.Request) {
 	enc.SetIndent("", "  ")
 	enc.Encode(map[string]any{
 		"name":    "reqit MCP",
-		"version": "0.7.1",
+		"version": serverVersion,
 		"endpoints": map[string]string{
 			"mcp":    "POST /mcp  (JSON-RPC 2.0)",
 			"health": "GET /health",
@@ -125,7 +125,7 @@ func (h *HTTPServer) handleMCP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{
 			"name":       "reqit MCP",
-			"version":    "0.7.1",
+			"version":    serverVersion,
 			"transports": []string{"stdio", "http"},
 			"endpoints": map[string]string{
 				"mcp":   "POST /mcp (JSON-RPC) or GET /mcp with Accept: text/event-stream (SSE)",

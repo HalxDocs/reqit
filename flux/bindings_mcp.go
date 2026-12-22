@@ -178,5 +178,6 @@ func mcpToolNames() []string {
 		"get_project_root", "list_workspaces",
 		"opencode_ping", "oauth_discover", "oauth_diagnose_loopback",
 		"event_inspector_list", "event_inspector_get", "get_request",
+		"list_runs", "get_run", "verify_receipts",
 	}
 }

@@ -98,10 +98,18 @@ func handleUpdateRequest(wsDir string) ToolHandler {
 			Request    string `json:"request"`
 			Method     string `json:"method"`
 			URL        string `json:"url"`
+			Headers    string `json:"headers"`
 			Body       string `json:"body"`
 		}
 		if err := json.Unmarshal(args, &p); err != nil {
 			return "", err
+		}
+		// The schema advertises `headers`; honor it (it was silently dropped).
+		var newHeaders []models.Header
+		if p.Headers != "" {
+			if err := json.Unmarshal([]byte(p.Headers), &newHeaders); err != nil {
+				return "", fmt.Errorf("invalid headers JSON (want array of {key,value,enabled}): %w", err)
+			}
 		}
 		store := collections.NewStore(wsDir)
 		all, err := store.GetAll()
@@ -121,6 +129,9 @@ func handleUpdateRequest(wsDir string) ToolHandler {
 						}
 						if p.Body != "" {
 							payload.Body = p.Body
+						}
+						if newHeaders != nil {
+							payload.Headers = newHeaders
 						}
 						if err := store.UpdateRequest(r.ID, p.Request, payload); err != nil {
 							return "", err

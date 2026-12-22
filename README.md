@@ -219,7 +219,7 @@ cd flux && go test -short ./...
 | Response formatting | Collapsible JSON tree view, Pretty/Raw/Tree toggle (Ctrl+Shift+R), lazy expansion for large payloads |
 | Dev profiles | Publish your developer profile to `reqit.dev/:username` with skills, projects, badges, and GitHub activity |
 | reqit AI | BYOK error intelligence — paste an error, get diagnosis and generated assertions (requires your own API key) |
-| MCP Server | Model Context Protocol server for AI agent integration — 24 tools, stdio + Streamable HTTP/SSE, universal configs (OpenCode/Claude/Cursor/VS Code) — see `flux/MCP_BRIDGE.md` |
+| MCP Server | Model Context Protocol server for AI agent integration — 27 tools, stdio + Streamable HTTP/SSE, universal configs (OpenCode/Claude/Cursor/VS Code) — see `flux/MCP_BRIDGE.md` |
 | MCP Traffic Inspector | Wireshark for your MCP server — live JSON-RPC frames, latency, tool names, params/result pretty-printed via `BodyView` |
 | Agent Lens | Agent-readiness mapper, linter (now with **R6 Tool-Poisoning** — imperative/hidden-unicode/secret scan), and export — score your API collections for AI consumption |
 | Schema drift detection | Snapshot OpenAPI specs and detect breaking changes between versions |
@@ -293,7 +293,7 @@ Collections commit to Git like any other file. No cloud sync. No proprietary for
 | Keyboard-first UX | Yes (scoped) | Partial | No |
 | JSON tree view | Yes | Yes | No |
 | Dev profiles | Yes (public) | No | No |
-| MCP server | Yes (24 tools, HTTP + stdio, universal) | No | No |
+| MCP server | Yes (27 tools, HTTP + stdio, universal) | No | No |
 | MCP traffic inspector | Yes | No | No |
 | Agent readiness | Yes (incl. R6 poisoning + drift) | No | No |
 | Response diffing | Yes (env/time + headers) | No | No |

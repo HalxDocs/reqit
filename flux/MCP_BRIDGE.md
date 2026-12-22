@@ -2,7 +2,7 @@
 
 Reqit exposes **all** its API-client capabilities to *any* MCP-compatible agent
 (OpenCode, Claude Code/Desktop, Cursor, VS Code, ChatGPT, generic) in two
-transports. 24 tools in one server (no split — you don't use Windsurf).
+transports. 27 tools in one server (no split — you don't use Windsurf).
 
 ## Transports
 
@@ -90,7 +90,7 @@ Verify any agent with:
 
 ```
 → tools/call opencode_ping {}
-← "reqit MCP ✓ workspace: ... tools: 24"
+← "reqit MCP ✓ workspace: ... tools: 27"
 ```
 
 ## Fedora / Linux notes
@@ -100,7 +100,7 @@ Verify any agent with:
 - **Binary:** `flux/build/bin/reqit` (no `.exe`), `chmod +x` after `go build`.
 - **MCP config:** use `./flux/build/bin/reqit` (not `.exe`) in JSON; `cwd` is `"."` at repo root.
 
-## Tools (24 total)
+## Tools (27 total)
 
 ### Collections (6)
 `list_collections`, `get_collection`, `create_request`, `update_request`, `delete_request`, `run_collection`
@@ -110,6 +110,9 @@ Verify any agent with:
 
 ### Execution (1)
 `send_request` (SSRF-blocked, no localhost/internal)
+
+### Run receipts (3)
+`list_runs`, `get_run`, `verify_receipts` — the hash-chained receipt history (same store as `reqit runs …`); execution tools include the receipt id in their output.
 
 ### AI (2)
 `diagnose_response`, `generate_assertions`

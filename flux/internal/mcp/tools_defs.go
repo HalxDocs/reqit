@@ -156,6 +156,27 @@ var toolDefs = []Tool{
 		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{}},
 	},
 
+	// Run receipts (hash-chained, redacted execution history in .reqit/runs/)
+	{
+		Name:        "list_runs",
+		Description: "List run receipts (newest first) from .reqit/runs/ — redacted, body-free records of past executions with source, status, timing and hash. Optional limit (default 20, max 100).",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{
+			"limit": {Type: "integer", Description: "Max receipts to return (default 20, max 100)"},
+		}},
+	},
+	{
+		Name:        "get_run",
+		Description: "Get one run receipt by id or unique id prefix — the full redacted record (request template, response status/headers, timing, body hash, chain link).",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{
+			"id": {Type: "string", Description: "Receipt id or unique prefix (see list_runs)"},
+		}, Required: []string{"id"}},
+	},
+	{
+		Name:        "verify_receipts",
+		Description: "Verify the receipt hash chain (linkage, hashes, HMAC signatures where present). Returns {checked, signed, unsigned, ok} and errors if the chain is broken.",
+		InputSchema: InputSchema{Type: "object", Properties: map[string]PropSchema{}},
+	},
+
 	// OpenCode bridge — let an AI agent drive reqit end-to-end
 	{
 		Name:        "opencode_ping",

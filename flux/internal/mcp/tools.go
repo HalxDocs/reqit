@@ -10,6 +10,12 @@ import (
 func RegisterAll(s *Server) {
 	for _, tool := range toolDefs {
 		name := tool.Name
+		if ann, ok := toolAnnotations[name]; ok {
+			tool.Annotations = ann
+		}
+		if schema, ok := toolOutputSchemas[name]; ok {
+			tool.OutputSchema = schema
+		}
 		s.RegisterTool(tool, makeHandler(name, s.workspace))
 	}
 }
@@ -64,6 +70,12 @@ func makeHandler(name, wsDir string) ToolHandler {
 		return handleEventInspectorGet(wsDir)
 	case "get_request":
 		return handleGetRequest(wsDir)
+	case "list_runs":
+		return handleListRuns(wsDir)
+	case "get_run":
+		return handleGetRun(wsDir)
+	case "verify_receipts":
+		return handleVerifyReceipts(wsDir)
 	default:
 		return func(args json.RawMessage) (string, error) {
 			return "", fmt.Errorf("unknown tool: %s", name)

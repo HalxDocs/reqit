@@ -100,7 +100,7 @@ func handleRunCollection(wsDir string) ToolHandler {
 				continue
 			}
 			payload.Origin = trust.OriginFrom(req.Payload, "environment")
-			res, _ := trust.Execute(ctx, payload, nil, trust.Options{
+			res, receiptID := trust.Execute(ctx, payload, nil, trust.Options{
 				Store:  trust.NewStore(wsDir),
 				Source: trust.SourceMCP,
 			})
@@ -110,7 +110,11 @@ func handleRunCollection(wsDir string) ToolHandler {
 				fmt.Fprintf(&sb, "✕ %s [%s %s] ERROR: %s\n", req.Name, payload.Method, payload.URL, res.Error)
 			} else {
 				passed++
-				fmt.Fprintf(&sb, "✓ %s [%s %s] %d %dms\n", req.Name, payload.Method, payload.URL, res.StatusCode, res.TimingMs)
+				fmt.Fprintf(&sb, "✓ %s [%s %s] %d %dms", req.Name, payload.Method, payload.URL, res.StatusCode, res.TimingMs)
+				if receiptID != "" {
+					fmt.Fprintf(&sb, " (receipt %s)", receiptID)
+				}
+				sb.WriteString("\n")
 			}
 		}
 

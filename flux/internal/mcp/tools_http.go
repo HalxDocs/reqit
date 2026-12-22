@@ -49,18 +49,23 @@ func handleSendRequest(wsDir string) ToolHandler {
 			}
 		}
 
-		res, _ := trust.Execute(context.Background(), payload, nil, trust.Options{
+		res, receiptID := trust.Execute(context.Background(), payload, nil, trust.Options{
 			Store:  trust.NewStore(wsDir),
 			Source: trust.SourceMCP,
 		})
 
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "**%s %s** → %d %s (%dms, %dB)\n\n", p.Method, p.URL, res.StatusCode, res.Status, res.TimingMs, res.SizeBytes)
+		if receiptID != "" {
+			fmt.Fprintf(&sb, "receipt: %s (get_run)\n\n", receiptID)
+		}
 		if res.Error != "" {
 			fmt.Fprintf(&sb, "Error: %s\n", res.Error)
-		} else {
-			fmt.Fprintf(&sb, "```json\n%s\n```", res.Body)
+			// Surface transport failures as tool errors (isError), keeping
+			// the formatted output above as the result text.
+			return sb.String(), fmt.Errorf("%s", res.Error)
 		}
+		fmt.Fprintf(&sb, "```json\n%s\n```", res.Body)
 		return sb.String(), nil
 	}
 }

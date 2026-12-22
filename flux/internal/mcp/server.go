@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"sync"
 	"time"
 )
@@ -52,10 +53,30 @@ type InitializeResult struct {
 	ServerInfo      ServerInfo   `json:"serverInfo"`
 }
 
+// serverVersion is reported in initialize and the HTTP info endpoints.
+// Keep in sync with productVersion in flux/wails.json.
+const serverVersion = "2.6.1"
+
+func boolp(b bool) *bool { return &b }
+
+// ToolAnnotations are the MCP 2025-06-18 behavior hints clients use to
+// decide auto-approval: read-only and idempotent tools can run unattended,
+// destructive/open-world tools should prompt. Pointer fields so unset hints
+// are omitted rather than asserted.
+type ToolAnnotations struct {
+	ReadOnlyHint    *bool  `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool  `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool  `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool  `json:"openWorldHint,omitempty"`
+	Title           string `json:"title,omitempty"`
+}
+
 type Tool struct {
-	Name        string      `json:"name"`
-	Description string      `json:"description"`
-	InputSchema InputSchema `json:"inputSchema"`
+	Name         string           `json:"name"`
+	Description  string           `json:"description"`
+	InputSchema  InputSchema      `json:"inputSchema"`
+	OutputSchema json.RawMessage  `json:"outputSchema,omitempty"`
+	Annotations  *ToolAnnotations `json:"annotations,omitempty"`
 }
 
 type InputSchema struct {
@@ -75,8 +96,9 @@ type ToolCallParams struct {
 }
 
 type ToolResult struct {
-	Content []ContentBlock `json:"content"`
-	IsError bool           `json:"isError,omitempty"`
+	Content           []ContentBlock `json:"content"`
+	StructuredContent any            `json:"structuredContent,omitempty"`
+	IsError           bool           `json:"isError,omitempty"`
 }
 
 type ContentBlock struct {
@@ -165,6 +187,8 @@ func (s *Server) handleRequest(req Request) Response {
 	switch req.Method {
 	case "initialize":
 		resp = s.handleInitialize(req)
+	case "ping":
+		resp = Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]any{}}
 	case "tools/list":
 		resp = s.handleToolsList(req)
 	case "tools/call":
@@ -273,16 +297,23 @@ func (s *Server) handleInitialize(req Request) Response {
 		},
 		ServerInfo: ServerInfo{
 			Name:    "reqit",
-			Version: "0.7.1",
+			Version: serverVersion,
 		},
 	}
 	return Response{JSONRPC: "2.0", ID: req.ID, Result: result}
 }
 
 func (s *Server) handleToolsList(req Request) Response {
+	// Sorted by name: map iteration order made tools/list nondeterministic
+	// between calls, which breaks client snapshot/caching logic.
+	names := make([]string, 0, len(s.tools))
+	for name := range s.tools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
 	tools := make([]Tool, 0, len(s.tools))
-	for _, e := range s.tools {
-		tools = append(tools, e.def)
+	for _, name := range names {
+		tools = append(tools, s.tools[name].def)
 	}
 	return Response{JSONRPC: "2.0", ID: req.ID, Result: map[string]interface{}{
 		"tools": tools,
@@ -310,22 +341,42 @@ func (s *Server) handleToolsCall(req Request) Response {
 
 	result, err := entry.handler(params.Arguments)
 	if err != nil {
+		// Prefer the handler's own formatted output (status line, partial
+		// results) over a bare error string when it provided any.
+		text := result
+		if text == "" {
+			text = fmt.Sprintf("Error: %s", err.Error())
+		}
 		return Response{
 			JSONRPC: "2.0",
 			ID:      req.ID,
 			Result: ToolResult{
-				Content: []ContentBlock{{Type: "text", Text: fmt.Sprintf("Error: %s", err.Error())}},
+				Content: []ContentBlock{{Type: "text", Text: text}},
 				IsError: true,
 			},
+		}
+	}
+
+	tr := ToolResult{
+		Content: []ContentBlock{{Type: "text", Text: result}},
+	}
+	// structuredContent: when the tool declares an outputSchema and its
+	// result is JSON, expose the parsed value alongside the text rendering
+	// so clients can consume it without scraping markdown.
+	if len(entry.def.OutputSchema) > 0 {
+		var parsed any
+		if jerr := json.Unmarshal([]byte(result), &parsed); jerr == nil {
+			switch parsed.(type) {
+			case map[string]any, []any:
+				tr.StructuredContent = parsed
+			}
 		}
 	}
 
 	return Response{
 		JSONRPC: "2.0",
 		ID:      req.ID,
-		Result: ToolResult{
-			Content: []ContentBlock{{Type: "text", Text: result}},
-		},
+		Result:  tr,
 	}
 }
 
