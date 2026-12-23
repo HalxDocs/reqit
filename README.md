@@ -304,6 +304,31 @@ Collections commit to Git like any other file. No cloud sync. No proprietary for
 
 ---
 
+## Using reqit with Neon
+
+Building an API backed by PostgreSQL? [Neon](https://neon.tech) provides serverless PostgreSQL that developers can use as the database layer for their applications. You can use Neon alongside reqit to develop, test, and debug APIs connected to PostgreSQL databases.
+
+**Getting started**
+
+1. Create a PostgreSQL project on Neon.
+2. Copy your database connection string.
+3. Configure your backend application to connect using the Neon connection string.
+4. Use reqit to send API requests, test endpoints, inspect responses, and validate API contracts.
+5. Organize your API test collections in Git and run them throughout your development workflow.
+
+**Why Neon + reqit?**
+
+- Serverless PostgreSQL infrastructure with Neon.
+- API development and testing with reqit.
+- Faster development workflows without managing database infrastructure.
+- Test real application endpoints backed by PostgreSQL.
+
+**Resources:** [Neon Website](https://neon.tech) · [Neon Documentation](https://neon.tech/docs)
+
+> Neon is an optional database choice for applications tested with reqit. Reqit itself remains local-first and does not require Neon or an external database.
+
+---
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for supported versions, private reporting (`kamsyejindu@gmail.com` or GitHub Private Advisory), and secure-use notes (keyring fallback at `~/.config/flux/keyring-fallback.json`, visualizer HTML sandbox). Please **do not** open a public issue for security reports.
